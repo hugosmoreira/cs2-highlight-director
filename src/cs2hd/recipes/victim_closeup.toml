@@ -1,0 +1,16 @@
+# "Enemy dying": a free camera 2-4 m from the victim, side-on, with the killer's direction in view,
+# held through the death. One clip per kill.
+name = "victim_closeup"
+shot = "static"
+per_kill = true
+anchor = "victim"            # place the camera around the victim at the kill tick
+aim = "victim"
+aim_toward_killer = 0.25     # shift the aim toward the killer by 25% of the camera's distance (their side in frame)
+distance = [80, 160]         # world units from the victim (39 units = 1 m)
+height = [-8, 40]            # above the victim's eye height
+bearing = [60, 120]          # degrees from the victim->killer direction: 90 = side-on
+both_sides = true            # also try the mirrored side
+fov = 70
+need_visible = ["victim"]
+want_visible = ["killer"]
+fallback = "reverse"

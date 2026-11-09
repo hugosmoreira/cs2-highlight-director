@@ -1,0 +1,11 @@
+# Never commit demos, recordings or machine-specific config
+*.dem
+*.dem.info
+output/
+config.toml
+*.local.*
+
+# Python
+.venv/
+__pycache__/
+*.pyc

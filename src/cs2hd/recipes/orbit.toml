@@ -1,0 +1,18 @@
+# Orbit / bullet-time: the camera circles the victim around the kill in slow motion.
+# The window is recorded at fps x slow_motion, so at normal playback speed it runs slow_motion times slower
+# with real frames (demo_timescale has no effect while HLAE records). This clip covers only the window
+# around the kill, so it does not line up frame-for-frame with the other angles ("aligned": false).
+name = "orbit"
+shot = "orbit"
+per_kill = true
+anchor = "victim"
+aim = "victim"
+distance = [110, 180]
+height = [10, 56]
+sweep = 140                  # degrees travelled during the window
+window_seconds = [-1.0, 0.75]
+slow_motion = 4              # record at 4x the frame rate (60 fps -> 240 fps)
+key_every_ticks = 4
+fov = 70
+need_visible = ["victim"]
+fallback = ""

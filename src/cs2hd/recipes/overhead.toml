@@ -1,0 +1,18 @@
+# Overhead: above the fight looking down, smoothly following the killer across all kills.
+# Under a low ceiling the camera drops and tilts to a high angle; if the killer still cannot be seen,
+# the fallback recipe is used.
+name = "overhead"
+shot = "track"
+per_kill = false
+anchor = "killer"
+aim = "killer"
+height = [140, 360]          # wanted height above the killer's eye; capped by the ceiling
+pitch = 72                   # degrees down at full height (90 = straight down)
+low_pitch = 50               # degrees down when the ceiling forces the camera below min_height
+min_height = 140
+key_every_ticks = 16         # one camera key every 0.25 s
+smooth_keys = 9              # moving-average window (keys)
+max_turn_per_key = 6.0       # degrees; limits whip pans
+fov = 70
+min_visible_fraction = 0.8   # share of keys that must see the killer
+fallback = "wide"

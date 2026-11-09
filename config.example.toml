@@ -1,0 +1,70 @@
+# Copy this file to config.toml (ignored by git) and edit it.
+# cs2hd reads ./config.toml, or the file named by --config or the CS2HD_CONFIG environment variable.
+
+# Your SteamID64 (17 digits, starts with 7656119). Highlights default to this player.
+# "cs2hd players <demo>" lists everyone in a demo with their SteamID64.
+steamid64 = ""
+
+# Extra folders to scan for demos. CS2's own folders (game\csgo\replays and game\csgo) are found automatically.
+demo_dirs = []
+
+# Only needed if they are not found automatically:
+# cs2_dir = 'D:\SteamLibrary\steamapps\common\Counter-Strike Global Offensive'
+# ffmpeg = 'C:\tools\ffmpeg\bin\ffmpeg.exe'
+# hlae = 'C:\tools\hlae\HLAE.exe'   # default: %LOCALAPPDATA%\cs2-highlight-director\hlae\<version>\HLAE.exe
+# Source2Viewer-CLI reads map collision for free cameras, once per CS2 update.
+# source2viewer = 'C:\tools\s2v\Source2Viewer-CLI.exe'   # default: ...\cs2-highlight-director\tools\source2viewer-cli\<version>\
+# Your own free-camera recipes (*.toml, same format as src/cs2hd/recipes); same name = replaces a built-in one.
+# recipes_dir = 'C:\Users\me\cs2hd-recipes'
+
+# Recording (cs2hd render). CS2 runs with -insecure while recording: never join online servers in that session.
+[capture]
+width = 1920                 # the game window cannot be bigger than your primary monitor
+height = 1080
+fps = 60                     # 30, 60, 120 or 240 (high fps = smooth slow motion in the editor)
+codec = "h264"               # h264, h265, prores (ProRes 422 HQ) or dnxhr (DNxHR HQ)
+hud = "killfeed"             # none, killfeed or full
+viewmodel = true             # weapon in first person views
+crosshair = false
+# Built in: killer_pov, victim_pov, chase, tactical_2d. Free cameras come from recipes:
+# victim_closeup, reverse, overhead, wide, orbit (+ your own). Per-kill ones make one clip per kill.
+angles = ["killer_pov", "victim_pov", "chase", "victim_closeup", "reverse", "overhead", "wide", "orbit", "tactical_2d"]
+volume = 1.0                 # the recorded audio follows the in-game volume, so keep 1.0 for full level
+voice = false                # players' voice chat in the audio
+
+[highlights]
+pre_seconds = 3.0            # clip padding before the first kill
+post_seconds = 2.0           # clip padding after the last kill
+merge_gap_seconds = 15.0     # a player's kills in one round closer than this form one highlight
+keep_together_min_kills = 3  # ...but rounds with this many kills (3K, 4K, ace) always stay one highlight
+rapid_window_seconds = 5.0   # "quick succession": rapid_min_kills kills within this window
+rapid_min_kills = 3
+long_distance_m = 35.0       # kills from at least this far away count as long distance
+
+# Score = sum of these weights. Per-kill specials are added once per kill that has them.
+[highlights.weights]
+kill = 1.0
+headshot = 0.3
+wallbang = 1.5
+through_smoke = 1.0
+noscope = 2.0
+blind = 1.5                  # killer was flashed
+airborne = 1.5               # killer was in the air
+long_distance = 0.5
+knife = 3.0
+zeus = 2.0
+collateral = 2.0             # per extra victim of the same bullet
+opening_kill = 0.5           # first kill of the round
+round_winning_kill = 0.5     # the kill that eliminated the last enemy
+exit_kill = 0.3              # per kill after the round was already decided (replaces kill + specials)
+multikill_2 = 1.0            # by number of kills in the highlight
+multikill_3 = 3.0
+multikill_4 = 6.0
+multikill_5 = 10.0
+rapid = 2.0
+clutch_base = 1.0            # won 1vX clutch: clutch_base + clutch_per_enemy * X
+clutch_per_enemy = 2.0
+
+[dev]
+# A real demo used by the integration tests (tests/test_real_demo.py). Leave empty to skip them.
+test_demo = ""

@@ -1,0 +1,16 @@
+# Wide establishing shot: a high corner camera that shows the killer, the victims and the space between.
+# A play that crosses half the map may have no single spot that frames it; then the angle is skipped.
+name = "wide"
+shot = "static"
+per_kill = false
+anchor = "action"            # the centre of the killer's path and the victims
+aim = "action"
+distance = [450, 1600]
+height = [180, 650]
+bearing = [0, 360]           # any direction around the action
+both_sides = false
+fov = 90
+need_visible = ["killer"]
+want_visible = ["victims"]
+min_visible_fraction = 0.5   # the killer framed and in sight at half of the kills or more
+fallback = ""

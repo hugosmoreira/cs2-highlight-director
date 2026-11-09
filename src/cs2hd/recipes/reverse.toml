@@ -1,0 +1,15 @@
+# Reverse shot: a free camera beyond the victim looking back at the killer, so the shots come toward
+# the camera. One clip per kill.
+name = "reverse"
+shot = "static"
+per_kill = true
+anchor = "victim"
+aim = "killer"
+distance = [70, 200]         # behind the victim
+height = [0, 48]
+bearing = [150, 210]         # 180 = straight behind the victim, away from the killer
+both_sides = false
+fov = 70
+need_visible = ["killer"]
+want_visible = ["victim"]
+fallback = "wide"
