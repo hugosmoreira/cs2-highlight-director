@@ -81,15 +81,45 @@ def limit_rate(values: Sequence[float], max_step: float) -> list[float]:
     return out
 
 
-def smooth_keys(keys: Sequence[Key], window: int, max_degrees_per_key: float) -> list[Key]:
-    """Smooth positions and angles of a key sequence, and limit how fast the camera turns."""
+def smooth_keys(keys: Sequence[Key], window: int, max_degrees_per_key: float, positions: bool = True) -> list[Key]:
+    """Smooth the angles (and, unless positions=False, the positions) of a key sequence, and limit how fast
+    the camera turns. Positions that were checked against the map must not be moved again afterwards."""
     if len(keys) < 3:
         return list(keys)
     cols = {name: [getattr(k.pose, name) for k in keys] for name in ("x", "y", "z", "fov")}
     pitch = limit_rate(smooth([k.pose.pitch for k in keys], window), max_degrees_per_key)
     yaw = limit_rate(smooth(unwrap([k.pose.yaw for k in keys]), window), max_degrees_per_key)
-    xs, ys, zs = (smooth(cols[c], window) for c in ("x", "y", "z"))
+    xs, ys, zs = (smooth(cols[c], window) if positions else cols[c] for c in ("x", "y", "z"))
     return [Key(k.tick, Pose(xs[i], ys[i], zs[i], pitch[i], yaw[i], cols["fov"][i])) for i, k in enumerate(keys)]
+
+
+def densify(keys: Sequence[Key], step: float = 2.0) -> list[Key]:
+    """A smooth curve through the keys (cubic Hermite), sampled every `step` ticks.
+
+    Played back with linear interpolation this looks the same as a spline, but nothing outside these keys
+    can influence it: HLAE's own cubic interpolation overshoots for several frames around a camera cut.
+    """
+    if len(keys) < 3:
+        return list(keys)
+    t = [float(k.tick) for k in keys]
+    cols = [[getattr(k.pose, name) for k in keys] for name in ("x", "y", "z", "pitch", "fov")]
+    cols.append(unwrap([k.pose.yaw for k in keys]))
+    last = len(keys) - 1
+    slopes = [[(c[min(i + 1, last)] - c[max(i - 1, 0)]) / (t[min(i + 1, last)] - t[max(i - 1, 0)])
+               for i in range(len(keys))] for c in cols]
+    out = []
+    for i in range(last):
+        dt = t[i + 1] - t[i]
+        steps = max(1, round(dt / step))
+        for j in range(steps):
+            s = j / steps
+            h00, h10 = 2 * s**3 - 3 * s**2 + 1, s**3 - 2 * s**2 + s
+            h01, h11 = -2 * s**3 + 3 * s**2, s**3 - s**2
+            x, y, z, pitch, fov, yaw = (h00 * c[i] + h10 * dt * m[i] + h01 * c[i + 1] + h11 * dt * m[i + 1]
+                                        for c, m in zip(cols, slopes))
+            out.append(Key(t[i] + s * dt, Pose(x, y, z, pitch, yaw, fov)))
+    out.append(keys[-1])
+    return out
 
 
 MIN_KEYS = 4  # cubic interpolation needs 4 keys; HLAE stores keys by time, so their ticks must differ
@@ -104,13 +134,16 @@ def padded(keys: Sequence[Key]) -> list[Key]:
     return out
 
 
-def campath_xml(keys: Sequence[Key], tick_to_time: Callable[[float], float]) -> str:
-    """HLAE campath with cubic position/FOV and spherical-cubic rotation interpolation, held at both ends."""
+def campath_xml(keys: Sequence[Key], tick_to_time: Callable[[float], float], linear: bool = False) -> str:
+    """HLAE campath, held at both ends. Cubic interpolation by default; linear for paths that are already
+    dense (densify) or contain cuts."""
     if not keys:
         raise ValueError("a camera path needs at least one key")
     keys = padded(keys)
+    interp = ("linear", "sLinear", "linear") if linear else ("cubic", "sCubic", "cubic")
     lines = ['<?xml version="1.0"?>',
-             '<campath positionInterp="cubic" rotationInterp="sCubic" fovInterp="cubic" hold="">', "<points>"]
+             f'<campath positionInterp="{interp[0]}" rotationInterp="{interp[1]}" fovInterp="{interp[2]}" hold="">',
+             "<points>"]
     for k in keys:
         p = k.pose
         attrs = {"t": tick_to_time(k.tick), "x": p.x, "y": p.y, "z": p.z, "fov": p.fov, "rx": 0.0, "ry": p.pitch,
@@ -120,6 +153,7 @@ def campath_xml(keys: Sequence[Key], tick_to_time: Callable[[float], float]) -> 
     return "\n".join(lines)
 
 
-def write_campath(path: Path, keys: Sequence[Key], tick_to_time: Callable[[float], float]) -> None:
+def write_campath(path: Path, keys: Sequence[Key], tick_to_time: Callable[[float], float],
+                  linear: bool = False) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(campath_xml(keys, tick_to_time), encoding="utf-8")
+    path.write_text(campath_xml(keys, tick_to_time, linear), encoding="utf-8")

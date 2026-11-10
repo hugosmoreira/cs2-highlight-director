@@ -19,7 +19,7 @@ output/<demo file name>/
     <id>_tactical_2d.mp4                2D map view, rendered from demo data
 ```
 
-Free-camera angles come from recipes ([recipes.md](recipes.md)). If no usable camera spot exists for one, its fallback recipe is used; if none works, the angle is listed in `highlight.json` with `"status": "skipped"` and the reason.
+Free-camera angles come from recipes ([recipes.md](recipes.md)). If no usable camera spot exists for one, its fallback recipe is used and the clip carries the fallback's name; the angle that was asked for is listed in `highlight.json` with `"status": "skipped"`, the reason and, if a fallback covers it, `replaced_by`.
 
 All clips of a highlight except orbits:
 - cover the same demo ticks and have exactly the same number of frames;
@@ -55,15 +55,19 @@ After the victim dies, a victim POV shows CS2's death cam for a moment and then,
       "camera": {
         "type": "free", "recipe": "overhead", "aligned": true, "slow_motion": 1,
         "start_tick": 96539, "end_tick": 98225,
-        "placement": { "keys": 107, "visible_fraction": 0.91, "lowered_keys": 0, "max_height": 520, "min_height": 520 },
+        "placement": { "keys": 107, "clear_fraction": 1.0, "lowered_keys": 0, "repaired_keys": 0, "cuts": 0,
+                       "max_height": 393, "min_height": 364 },
+        "interpolation": "linear",        // dense path: every 8th key is listed here, all are in the .campath.xml
         "keys_format": ["tick", "x", "y", "z", "pitch", "yaw", "fov"],
-        "keys": [[96539, -225.1, 1320.9, 582.0, 78.0, 55.0, 80.0], "..."]
+        "keys": [[96539, "x", "y", "z", "pitch", "yaw", 70.0], "..."]
       },
       "status": "done", "frames": 1581, "fps": 60, "...": "..."
     },
     "orbit_k3": { "camera": { "type": "free", "recipe": "orbit", "aligned": false, "slow_motion": 4, "...": "..." },
                   "fps": 240, "...": "..." },
-    "wide": { "camera": { "type": "free", "recipe": "wide" }, "status": "skipped", "reason": "wide: no usable spot ..." }
+    "wide": { "camera": { "type": "free", "recipe": "wide" }, "status": "skipped", "reason": "wide: no usable spot ..." },
+    "victim_closeup_k2": { "camera": { "type": "free", "recipe": "victim_closeup", "replaced_by": "reverse_k2" },
+                           "status": "skipped", "reason": "victim_closeup: no usable spot ...; replaced by reverse_k2" }
   }
 }
 ```

@@ -6,7 +6,7 @@ import re
 import numpy as np
 import pytest
 
-from cs2hd.camera import Key, Pose, campath_xml, limit_rate, look_at, smooth_keys, unwrap
+from cs2hd.camera import Key, Pose, campath_xml, densify, limit_rate, look_at, smooth_keys, unwrap
 from cs2hd.geometry import Geometry, blocks_sight
 from cs2hd.highlights import detect
 from cs2hd.model import CT, Kill, Match, Player, PlayerFrame, Round, T, Timeline
@@ -50,6 +50,17 @@ def test_smooth_keys_removes_jitter_and_whip_pans():
     smoothed = smooth_keys(keys, window=5, max_degrees_per_key=5)
     yaws = [k.pose.yaw for k in smoothed]
     assert max(abs(b - a) for a, b in zip(yaws, yaws[1:])) <= 5 + 1e-9
+
+
+def test_densify_passes_through_the_keys_and_stays_between_them():
+    keys = [Key(t, Pose(x, 0, 0, 0, yaw, 90)) for t, x, yaw in ((0, 0, 170), (16, 100, -170), (32, 100, -170),
+                                                                (48, 300, 160))]
+    dense = densify(keys, step=2)
+    assert len(dense) == 3 * 8 + 1 and [k.tick for k in dense[::8]] == [0, 16, 32, 48]
+    assert [round(k.pose.x) for k in dense[::8]] == [0, 100, 100, 300]
+    assert all(b.tick > a.tick for a, b in zip(dense, dense[1:]))
+    assert max(abs(b.pose.yaw - a.pose.yaw) for a, b in zip(dense, dense[1:])) < 10  # no 340 degree spin at +-180
+    assert 'positionInterp="linear"' in campath_xml(dense, lambda t: t / 64, linear=True)
 
 
 def test_campath_xml_pads_static_shots_and_maps_time():
@@ -96,6 +107,10 @@ def test_builtin_recipes_load_and_validate(tmp_path):
                           "spin": 1}, "x.toml")
     with pytest.raises(RecipeError, match="shot"):
         Recipe.from_dict({"name": "x", "shot": "drone", "per_kill": True, "anchor": "victim", "aim": "victim"}, "x")
+    (tmp_path / "bad.toml").write_text('name = "bad"\nshot = "static"\nper_kill = true\nanchor = "victim"\n'
+                                       'aim = "victim"\nfallback = "wide"\n')
+    with pytest.raises(RecipeError, match="per_kill"):  # a per-kill clip cannot fall back to a whole-highlight one
+        load_recipes(tmp_path)
 
 
 def _scene():
@@ -128,6 +143,8 @@ def test_track_and_orbit():
     overhead = placer.shots("overhead")[0]
     assert isinstance(overhead, Shot) and len(overhead.keys) > 4
     assert all(k.pose.z < 600 for k in overhead.keys)  # stays under the ceiling
+    # The final (smoothed) path is clear of geometry and keeps the player in sight.
+    assert all(geo.clearance(k.pose.pos, 14) and geo.visible(k.pose.pos, (-600, -600, 40)) for k in overhead.keys)
     orbit = placer.shots("orbit")[0]
     assert isinstance(orbit, Shot) and orbit.slow_motion == 4 and not orbit.aligned
     assert orbit.start_tick < 1000 < orbit.end_tick
@@ -141,6 +158,7 @@ def test_fallback_and_failure_are_explained():
                         height=(0, 1), bearing=(0, 10), need_visible=("victim",), fallback="reverse")
     shot = Placer(h, timeline, geo, {**base, "closeup_in_wall": impossible}).shots("closeup_in_wall")[0]
     assert isinstance(shot, Shot) and shot.recipe == "reverse"
+    assert (shot.angle, shot.instead_of) == ("reverse_k1", "closeup_in_wall_k1")  # named after what it is
     assert "closeup_in_wall" in shot.info["fallback_because"][0]
     dead_end = Recipe("nowhere", "static", True, "victim", "victim", distance=(5000, 6000), height=(0, 1),
                       bearing=(0, 10), need_visible=("victim",))

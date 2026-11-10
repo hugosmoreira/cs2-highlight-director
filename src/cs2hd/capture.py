@@ -112,6 +112,7 @@ class Take:
     camera: dict  # written to highlight.json
     commands: list[str] = field(default_factory=list)  # run 1 s before recording (in-game takes)
     keys: list[Key] | None = None  # free camera path (HLAE campath)
+    linear: bool = False  # the path is dense: linear interpolation
     span: tuple[int, int] | None = None  # ticks, when not the highlight's (orbit window)
     slow_motion: int = 1  # record at fps * slow_motion
     skip_reason: str | None = None  # no usable camera spot: recorded as skipped
@@ -149,8 +150,11 @@ def _free_camera(shot: Shot) -> dict:
         "start_tick": shot.start_tick,
         "end_tick": shot.end_tick,
         "placement": shot.info,
-        "keys": [[k.tick, *(round(v, 2) for v in (k.pose.x, k.pose.y, k.pose.z, k.pose.pitch, k.pose.yaw, k.pose.fov))]
-                 for k in shot.keys],
+        "interpolation": "linear" if shot.linear else "cubic",
+        # Dense paths are listed every 8th key here; the .campath.xml next to the clip has all of them.
+        "keys": [[round(k.tick, 2), *(round(v, 2) for v in (k.pose.x, k.pose.y, k.pose.z, k.pose.pitch, k.pose.yaw,
+                                                            k.pose.fov))]
+                 for k in (shot.keys[::8] if shot.linear else shot.keys)],
         "keys_format": ["tick", "x", "y", "z", "pitch", "yaw", "fov"],
     }
 
@@ -198,6 +202,7 @@ def plan_takes(ranked: list[tuple[int, Highlight]], slots: dict[int, dict[str, i
         # Free cameras: the view comes from the camera path; spectating the player keeps the audio on the play.
         listen = player[1][:2] if player else []
         free_look = look_commands(settings, first_person=False)
+        planned: set[str] = set()
         for name in settings.angles:
             if name in ANGLES:
                 continue
@@ -206,8 +211,19 @@ def plan_takes(ranked: list[tuple[int, Highlight]], slots: dict[int, dict[str, i
                     log(f"{h.id}: no camera for {shot.angle}: {'; '.join(shot.reasons)}")
                     takes.append(take(shot.angle, {"type": "free", "recipe": name}, skip_reason="; ".join(shot.reasons)))
                     continue
+                if shot.instead_of:
+                    why = "; ".join(shot.info.get("fallback_because", []))
+                    log(f"{h.id}: no camera for {shot.instead_of} ({why}); {shot.angle} covers it")
+                    takes.append(take(shot.instead_of, {"type": "free", "recipe": name, "replaced_by": shot.angle},
+                                      skip_reason=f"{why}; replaced by {shot.angle}"))
+                    if shot.recipe in settings.angles:
+                        continue  # recorded once, as its own angle
+                if shot.angle in planned:
+                    continue
+                planned.add(shot.angle)
                 takes.append(take(shot.angle, _free_camera(shot), [*listen, *free_look], keys=shot.keys,
-                                  span=(shot.start_tick, shot.end_tick), slow_motion=shot.slow_motion))
+                                  span=(shot.start_tick, shot.end_tick), slow_motion=shot.slow_motion,
+                                  linear=shot.linear))
         if "tactical_2d" in settings.angles:
             takes.append(take("tactical_2d", {"type": "tactical_2d"}))
     return takes
@@ -249,8 +265,13 @@ class Record:
         entry = self.data["angles"].get(take.angle, {})
         if entry.get("status") != "done" or not take.file.is_file():
             return False
-        # A free camera placed differently now (new recipe values, new map data) is recorded again.
-        return take.keys is None or entry.get("camera") == json.loads(json.dumps(take.camera))
+        if take.keys is None:
+            return True
+        # A free camera placed differently now (new recipe values, new map data) is recorded again. Only what
+        # changes the picture counts, not the notes about how the spot was found.
+        old, new = entry.get("camera", {}), json.loads(json.dumps(take.camera))
+        return all(old.get(k) == new.get(k) for k in ("keys", "start_tick", "end_tick", "slow_motion")) \
+            and old.get("interpolation", "cubic") == new["interpolation"]
 
     def update(self, take: Take, **info) -> None:
         self.data["angles"][take.angle] = {
@@ -317,7 +338,7 @@ def _record(game: Game, take: Take, match: Match, settings: CaptureSettings, too
         if tick_offset is None:
             raise CaptureError("camera paths need the demo's game tick offset")
         campath = take.file.with_name(take.file.stem + ".campath.xml")  # kept: usable with HLAE on this demo
-        write_campath(campath, take.keys, lambda tick: (tick + tick_offset) / tr)
+        write_campath(campath, take.keys, lambda tick: (tick + tick_offset) / tr, take.linear)
         game.send("mirv_campath clear", f'mirv_campath load "{campath.resolve().as_posix()}"')
         entries += [(pre + 8, "mirv_campath enabled 1"), (stop + 2, "mirv_campath enabled 0")]
     entries += [(start, "mirv_streams record start"), (stop, "mirv_streams record end"), (stop, f"echo {marker}")]

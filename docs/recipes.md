@@ -15,9 +15,13 @@ uv run cs2hd shots <demo> --rank 1 --angles orbit   # just one
 2. Candidate positions are sampled from the recipe's `distance` x `height` x `bearing` ranges around the `anchor`.
 3. A candidate is rejected if it is outside the map (no floor below), inside or within 14 units of a wall, or if a `need_visible` subject would be out of frame or hidden at the moments that matter (the kill, and half a second before it for the victim).
 4. The rest are scored: `want_visible` subjects seen, subjects inside the frame, and closeness to the middle of each range. The best one wins.
-5. If nothing is usable, the `fallback` recipe is tried. The reasons end up in `highlight.json` (`placement`, `fallback_because`, or `status: "skipped"` with `reason`).
+5. If nothing is usable, the `fallback` recipe is tried. A fallback clip is named after the recipe that made it (an `overhead` that falls back to `wide` produces `<id>_wide.mp4`, never a wide shot called overhead), and it is recorded once even if several angles fall back to it or it is also requested directly. The angle that was asked for is listed in `highlight.json` with `"status": "skipped"`, the reasons and `replaced_by`. A fallback must have the same `per_kill` value as the recipe it replaces.
 
 Camera paths (track and orbit shots) are smoothed (moving average + a limit on how fast the camera turns) and written as HLAE campaths with cubic interpolation. The campath of every free-camera clip is saved next to it (`<clip>.campath.xml`), so it can be loaded into HLAE by hand for the same demo.
+
+### Track shots (overhead)
+
+For every key the camera looks for a clear spot above and behind the player: at full height first, then lower (a low ceiling turns the top-down view into a high angle from behind, `low_pitch`), on the current side first, then swung around the player, preferring spots it can reach without crossing a wall. The smoothed path is then checked again, because smoothing can pull a camera into a wall: a bad point is moved back toward its checked position, or the camera stays where it was while its aim keeps following the player. When the next usable spot is behind a wall or too far to fly to (more than 1000 units/s), the camera **cuts** to it instead of flying through geometry. Track paths are interpolated by cs2hd itself (a smooth curve sampled every 2 ticks, each stretch between cuts on its own) and played back by HLAE with linear interpolation, because HLAE's cubic interpolation overshoots for a few frames around a cut. More than one cut per 10 seconds, or a clear view for less than `min_visible_fraction` of the path, and the shot is given up (fallback). `highlight.json` records `cuts`, `repaired_keys`, `lowered_keys` and `clear_fraction`.
 
 ## Keys
 

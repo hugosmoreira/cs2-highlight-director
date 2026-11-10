@@ -100,6 +100,48 @@ def test_plan_free_cameras(tmp_path):
     assert failed.skip_reason == "orbit: no clear circle" and failed.keys is None
 
 
+def test_free_camera_clip_is_redone_only_when_its_path_changes(tmp_path):
+    match = _match()
+    h = detect(match)[0]
+    settings = CaptureSettings(angles=("overhead",))
+
+    def plan(pose, info):
+        shot = Shot("overhead", "overhead", [Key(h.start_tick, pose)], h.start_tick, h.end_tick, info=info)
+        return plan_takes([(1, h)], {h.start_tick: {"t1": 3}}, settings, tmp_path, lambda m: None,
+                          shots={h.id: {"overhead": [shot]}})
+
+    takes = plan(Pose(1, 2, 3, 10, 20, 70), {"score": 1.0})
+    takes[0].file.parent.mkdir(parents=True)
+    takes[0].file.write_bytes(b"x")
+    Record(match, h, 1, settings, tmp_path / h.id).update(takes[0], status="done", frames=1)
+    assert pending(match, plan(Pose(1, 2, 3, 10, 20, 70), {"score": 2.0, "note": "new"}), settings, tmp_path) == []
+    moved = plan(Pose(9, 2, 3, 10, 20, 70), {"score": 1.0})
+    assert pending(match, moved, settings, tmp_path) == moved
+
+
+def test_plan_records_a_fallback_once_under_its_own_name(tmp_path):
+    match = _match()
+    h = detect(match)[0]
+    pose = Pose(1, 2, 3, 10, 20, 70)
+
+    def wide(instead_of=None):
+        info = {"fallback_because": ["overhead: blocked"]} if instead_of else {}
+        return Shot("wide", "wide", [Key(h.start_tick, pose)], h.start_tick, h.end_tick, info=info,
+                    instead_of=instead_of)
+
+    placed = {h.id: {"overhead": [wide(instead_of="overhead")], "wide": [wide()]}}
+
+    def plan(angles):
+        takes = plan_takes([(1, h)], {h.start_tick: {"t1": 3}}, CaptureSettings(angles=angles), tmp_path,
+                           lambda m: None, shots=placed)
+        return [(t.angle, bool(t.skip_reason)) for t in takes]
+
+    # wide is also asked for: overhead is marked as replaced, the wide shot is recorded once
+    assert plan(("overhead", "wide")) == [("overhead", True), ("wide", False)]
+    # wide is not asked for: the fallback is still recorded, as wide
+    assert plan(("overhead",)) == [("overhead", True), ("wide", False)]
+
+
 def test_plan_uses_the_codec_container(tmp_path):
     _, _, takes = _plan(tmp_path, CaptureSettings(codec="prores", angles=("killer_pov",)))
     assert [t.file.suffix for t in takes] == [".mov"]

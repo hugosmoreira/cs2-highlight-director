@@ -213,5 +213,19 @@ One CS2 session (build 2000939, HLAE 2.192.10), ten 1.5 s takes around the first
 | Recording a path | A 13-key cubic path and a 49-key orbit played smoothly while recording at fixed fps; HUD/viewmodel off as scheduled. |
 | `demo_timescale 0.25` while recording | **No effect** (181 frames instead of ~720): with HLAE's fixed-fps recording the timescale is ignored. Slow motion = record at a higher fps (an orbit at 240 fps gave exactly 720 frames for 3 s). |
 | Unchecked camera positions | Clip into buildings (black void, floating window frames) - why every camera position is collision-checked. |
+| Linear campaths | `positionInterp="linear" rotationInterp="sLinear" fovInterp="linear"` with ~1,300 keys (one every 2 ticks) loads and plays smoothly. |
+| A cut inside a campath | With HLAE's cubic interpolation, two keys one tick apart at different places gave 2 glitch frames (overshoot into a wall). With cs2hd's own dense curve + linear playback and the old pose held until 0.05 ticks before the new one, the cut is clean: the frame before shows the old view, the next frame the new one. |
+
+**Placement audit (2026-11-09)**, 24 highlights (12 de_dust2, 12 de_nuke, 71 kills), all **CONFIRMED (local)** by raycasting the final camera paths:
+
+| Angle | Result |
+|---|---|
+| victim_closeup | 69 of 71 own spot, 2 covered by the reverse shot |
+| orbit | 63 of 71; 8 skipped on Nuke (no clear circle around the victim) |
+| reverse | 60 of 71; 11 skipped (no spot behind the victim with a view of the killer) |
+| wide | 21 of 24; 3 skipped |
+| overhead | 23 of 24 (was 11 of 24 before the fixes); 35 cuts in total; 1 given up (2 cuts needed in 8 s) |
+
+Overhead paths before the fixes: 3% (Dust2) to 11% (Nuke) of path points were inside or touching geometry, because the path was smoothed after it was checked. After: no path segment crosses geometry; 0.1% (Dust2) and 0.6% (Nuke) of the sampled points pass within 6 units of something (a possible one- or two-frame graze, e.g. a lamp post), and about 1% have no line of sight to the player (mostly the instant before a cut). Known weak spots: a camera above the rooftops can see unrendered areas outside the map (black), which the collision mesh cannot detect; the wide shot of a play that spans a large area ends up so far away that the players are tiny.
 
 Still open (later phases): slow motion via high `record fps` + `demo_timescale` (Phase 3), recording speed at 1080p/1440p/4K (Phase 3), campath `t` time base (Phase 4), whether `mirv_input` keeps the audio listener at the spectated player (the free-cam audio matched the POV audio within 1 ms, suggesting yes - Phase 4), crosshair/viewmodel/name cvars (Phase 3), OBS fallback (only if needed), `.dem.info` format (Phase 5).

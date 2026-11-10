@@ -26,3 +26,5 @@ packages = ["src/cs2hd"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Temp files stay in the project: the system temp folder is not always writable (pytest-of-<user> lock-outs).
+addopts = "--basetemp=.pytest_tmp"

@@ -12,4 +12,4 @@ both_sides = false
 fov = 70
 need_visible = ["killer"]
 want_visible = ["victim"]
-fallback = "wide"
+fallback = ""                # a fallback must also be per kill; the wide shot is its own angle

@@ -317,20 +317,23 @@ def cmd_shots(args: argparse.Namespace, config: Config) -> int:
         raise CliError(f"unknown recipes {', '.join(unknown)} (known: {', '.join(recipes)})")
     placed = _place_shots(match, demo, [h], names, recipes, config)[h.id]
     print(f"{h.id}: {summary(h)}")
-    cameras = []
+    cameras, shown = [], set()
     for name in names:
         for shot in placed[name]:
             if isinstance(shot, Failed):
                 print(f"  {shot.angle:20} no camera spot: {'; '.join(shot.reasons)}")
                 continue
+            if shot.instead_of:
+                print(f"  {shot.instead_of:20} no camera spot ({'; '.join(shot.info.get('fallback_because', []))})"
+                      f" -> {shot.angle} covers it")
+            if shot.angle in shown or (shot.instead_of and shot.recipe in names):
+                continue
+            shown.add(shot.angle)
             p = shot.keys[0].pose
-            via = f" via fallback {shot.recipe}" if shot.recipe != name else ""
             kind = f"{len(shot.keys)} keys" if len(shot.keys) > 1 else "static"
-            print(f"  {shot.angle:20} {kind}{via}, from ({p.x:.0f}, {p.y:.0f}, {p.z:.0f}) "
+            print(f"  {shot.angle:20} {kind}, from ({p.x:.0f}, {p.y:.0f}, {p.z:.0f}) "
                   f"pitch {p.pitch:.0f} yaw {p.yaw:.0f} fov {p.fov:.0f}"
                   + (f", {shot.slow_motion}x slow motion" if shot.slow_motion > 1 else ""))
-            for why in shot.info.get("fallback_because", []):
-                print(f"  {'':20}   fallback because {why}")
             cameras.append((shot.angle, shot.keys))
     cs2 = config.cs2_dir or cs2_dir()
     if cameras and cs2 is not None:

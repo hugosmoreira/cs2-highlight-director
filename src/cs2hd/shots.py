@@ -15,12 +15,12 @@ import math
 import tomllib
 from collections import Counter
 from collections.abc import Callable
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 
 import numpy as np
 
-from .camera import Key, Pose, angle_diff, look_at, pose_looking_at, smooth, smooth_keys
+from .camera import Key, Pose, angle_diff, densify, look_at, pose_looking_at, smooth, smooth_keys
 from .geometry import Geometry
 from .highlights import Highlight
 from .model import Kill, Timeline
@@ -32,6 +32,9 @@ EYE = 62.0  # standing eye height (CS2 is ~64; a little lower also suits crouchi
 CHEST = 40.0
 HEAD = 60.0
 CLEARANCE = 14.0  # a camera this close to geometry would clip into it
+TRACK_MAX_SPEED = 1000.0  # units/s; a following camera that would have to move faster cuts instead
+TRACK_SECONDS_PER_CUT = 10.0  # more cuts than one per this many seconds: the shot is not usable
+CUT_TICKS = 0.05  # a cut happens within this many ticks, far less than one video frame
 SUBJECTS = ("victim", "killer", "victims")
 
 
@@ -108,8 +111,14 @@ def load_recipes(extra_dir: Path | None = None) -> dict[str, Recipe]:
             recipe = Recipe.from_dict(data, str(path))
             recipes[recipe.name] = recipe
     for recipe in recipes.values():
-        if recipe.fallback and recipe.fallback not in recipes:
+        if not recipe.fallback:
+            continue
+        if recipe.fallback not in recipes:
             raise RecipeError(f"recipe {recipe.name}: fallback {recipe.fallback!r} does not exist")
+        if recipes[recipe.fallback].per_kill != recipe.per_kill:
+            raise RecipeError(f"recipe {recipe.name}: fallback {recipe.fallback!r} must also have "
+                              f"per_kill = {str(recipe.per_kill).lower()} (one clip per kill cannot be replaced by "
+                              "one clip per highlight, or the other way round)")
     return recipes
 
 
@@ -126,6 +135,8 @@ class Shot:
     slow_motion: int = 1
     aligned: bool = True
     info: dict = field(default_factory=dict)
+    instead_of: str | None = None  # the angle that was asked for, when this is its fallback
+    linear: bool = False  # keys are dense: play them back with linear interpolation
 
 
 @dataclass
@@ -172,22 +183,27 @@ class Placer:
     def shots(self, recipe_name: str) -> list[Shot | Failed]:
         recipe = self.recipes[recipe_name]
         if recipe.per_kill:
-            return [self._with_fallback(recipe, f"{recipe.name}_k{i}", kill)
-                    for i, kill in enumerate(self.kills, start=1)]
-        return [self._with_fallback(recipe, recipe.name, None)]
+            return [self._with_fallback(recipe, kill, i) for i, kill in enumerate(self.kills, start=1)]
+        return [self._with_fallback(recipe, None, 0)]
 
-    def _with_fallback(self, recipe: Recipe, angle: str, kill: Kill | None) -> Shot | Failed:
+    def _with_fallback(self, recipe: Recipe, kill: Kill | None, index: int) -> Shot | Failed:
+        """A fallback shot is named after the recipe that made it (instead_of says what it replaces)."""
+        def angle_of(r: Recipe) -> str:
+            return f"{r.name}_k{index}" if r.per_kill else r.name
+
+        requested = angle_of(recipe)
         reasons, tried = [], set()
         while recipe is not None and recipe.name not in tried:
             tried.add(recipe.name)
-            result = self._place(recipe, angle, kill)
+            result = self._place(recipe, angle_of(recipe), kill)
             if isinstance(result, Shot):
                 if reasons:
+                    result.instead_of = requested
                     result.info["fallback_because"] = reasons
                 return result
             reasons.append(f"{recipe.name}: {result}")
             recipe = self.recipes.get(recipe.fallback) if recipe.fallback else None
-        return Failed(angle, reasons)
+        return Failed(requested, reasons)
 
     def _place(self, recipe: Recipe, angle: str, kill: Kill | None) -> Shot | str:
         if recipe.shot == "static":
@@ -203,8 +219,9 @@ class Placer:
     def player_at(self, steamid: str, tick: float) -> np.ndarray | None:
         if not self.ticks:
             return None
-        i = min(range(len(self.ticks)), key=lambda j: abs(self.ticks[j] - tick)) if len(self.ticks) < 64 else \
-            int(np.clip(np.searchsorted(self.ticks, tick), 0, len(self.ticks) - 1))
+        i = int(np.clip(np.searchsorted(self.ticks, tick), 0, len(self.ticks) - 1))
+        if i > 0 and abs(self.ticks[i - 1] - tick) < abs(self.ticks[i] - tick):
+            i -= 1  # the nearest tick we have
         frame = self.timeline.players[self.ticks[i]].get(steamid)
         return _vec((frame.x, frame.y, frame.z)) if frame else None
 
@@ -338,31 +355,124 @@ class Placer:
         ys = smooth([p[1] for p in path], recipe.smooth_keys)
         zs = smooth([p[2] for p in path], recipe.smooth_keys)
         targets = [np.array([x, y, z + CHEST]) for x, y, z in zip(xs, ys, zs)]
-        first = self.kills[0] if self.kills else None
-        forward = _unit_xy(np.mean([_vec(k.victim_pos) for k in self.kills], axis=0) - path[0]) if first else \
-            np.array([1.0, 0, 0])
-        h0, h1 = recipe.height
+        toward = np.mean([_vec(k.victim_pos) for k in self.kills], axis=0) - path[0] if self.kills else (1.0, 0, 0)
+        behind = -_unit_xy(_vec(toward))
+        bearing = math.degrees(math.atan2(behind[1], behind[0]))  # the camera starts behind the player
+        h1 = recipe.height[1]
         allowed = []
         for target in targets:
             up = self.geo.distance(target + (0, 0, EYE - CHEST), (0, 0, 1), h1 + 64)
             allowed.append(h1 if up is None else max(0.0, min(h1, up - 24)))
         heights = [min(a, s) for a, s in zip(allowed, smooth(allowed, recipe.smooth_keys))]
-        keys, seen, lowered = [], 0, 0
-        for t, target, height in zip(ticks, targets, heights):
-            pitch = recipe.pitch if height >= recipe.min_height else recipe.low_pitch
-            lowered += height < recipe.min_height
-            back = height / math.tan(math.radians(pitch))
-            cam = target + (0, 0, EYE - CHEST + height) - forward * back
-            if height > 24 and self.geo.clearance(cam, CLEARANCE) and self.geo.visible(cam, target):
-                seen += 1
-            keys.append(Key(t, pose_looking_at(cam, target, recipe.fov)))
-        fraction = seen / len(keys)
+
+        # 1. A checked camera position per key (lower and/or swung around the player where needed).
+        raw: list[np.ndarray | None] = []
+        lowered = 0
+        previous = None
+        for target, feet, height in zip(targets, path, heights):
+            found = self._track_camera(recipe, target, feet, height, bearing, previous)
+            if found is None:
+                raw.append(None)
+                continue
+            previous, bearing, used_height = found
+            lowered += used_height < recipe.min_height
+            raw.append(previous)
+        placed = [c for c in raw if c is not None]
+        if len(placed) / len(raw) < recipe.min_visible_fraction:
+            return f"a clear camera spot above the player exists for only {len(placed) / len(raw):.0%} of the path"
+        filled, last_cam = [], placed[0]
+        for cam in raw:  # where no spot exists the camera holds its last position
+            last_cam = cam if cam is not None else last_cam
+            filled.append(last_cam)
+
+        # 2. Smooth the path, then check it again: smoothing can pull the camera into a wall.
+        cols = [smooth([c[i] for c in filled], recipe.smooth_keys) for i in range(3)]
+        final, good, repaired = [], 0, 0
+        for i, (cam_raw, feet) in enumerate(zip(filled, path)):
+            cam_smooth = np.array([cols[0][i], cols[1][i], cols[2][i]])
+            choice = usable = None
+            for blend in (0.0, 0.5, 1.0):  # move back toward the checked position until it is fine
+                cam = cam_smooth + (cam_raw - cam_smooth) * blend
+                if self._sees_player(cam, feet) and self.geo.clearance(cam, CLEARANCE):
+                    usable = usable or (cam, blend)
+                    if not final or self.geo.visible(final[-1], cam):
+                        choice = (cam, blend)
+                        break
+            if choice is None and final and self._sees_player(final[-1], feet):
+                choice = (final[-1], 1.0)  # stay put rather than fly through a wall; the aim keeps following
+            choice = choice or usable  # a spot behind a wall: reached with a cut (below)
+            good += choice is not None
+            cam, blend = choice or (cam_raw, 1.0)
+            repaired += choice is not None and blend > 0
+            final.append(cam)
+        fraction = good / len(final)
         if fraction < recipe.min_visible_fraction:
-            return f"the player is visible from above in only {fraction:.0%} of the path"
-        keys = smooth_keys(keys, recipe.smooth_keys, recipe.max_turn_per_key)
-        info = {"keys": len(keys), "visible_fraction": round(fraction, 2), "lowered_keys": lowered,
-                "max_height": round(max(heights)), "min_height": round(min(heights))}
-        return Shot(angle, recipe.name, keys, self.h.start_tick, self.h.end_tick, info=info)
+            return f"the camera path is clear and sees the player for only {fraction:.0%} of its length"
+
+        # 3. Where the next position is behind a wall or too far to fly to, cut instead of flying through.
+        max_step = TRACK_MAX_SPEED * recipe.key_every_ticks / self.tr
+        cuts = [i for i in range(1, len(final)) if float(np.linalg.norm(final[i] - final[i - 1])) > max_step
+                or not self.geo.visible(final[i - 1], final[i])]
+        seconds = (ticks[-1] - ticks[0]) / self.tr
+        if len(cuts) > 1 + seconds / TRACK_SECONDS_PER_CUT:
+            return f"the camera would have to cut {len(cuts)} times in {seconds:.0f} s to keep the player in view"
+        poses = [pose_looking_at(cam, target, recipe.fov) for cam, target in zip(final, targets)]
+        keys: list[Key] = []
+        for start, end in zip([0, *cuts], [*cuts, len(final)]):
+            part = smooth_keys([Key(ticks[i], poses[i]) for i in range(start, end)], recipe.smooth_keys,
+                               recipe.max_turn_per_key, positions=False)
+            if keys:  # the cut: the old view is held until just before this stretch begins
+                keys.append(Key(part[0].tick - CUT_TICKS, keys[-1].pose))
+            keys += self._checked_curve(part)  # each stretch is its own curve, so nothing bleeds across a cut
+        zs_cam = [c[2] - t[2] for c, t in zip(final, targets)]
+        info = {"keys": len(final), "clear_fraction": round(fraction, 2), "lowered_keys": lowered,
+                "repaired_keys": repaired, "cuts": len(cuts), "max_height": round(max(zs_cam)),
+                "min_height": round(min(zs_cam))}
+        return Shot(angle, recipe.name, keys, self.h.start_tick, self.h.end_tick, info=info, linear=True)
+
+    def _checked_curve(self, part: list[Key]) -> list[Key]:
+        """The smooth curve through checked keys; where it bulges too close to a wall between two keys, that
+        piece goes straight instead (the straight line between them is known to be clear)."""
+        dense = densify(part)
+        if len(part) < 3:
+            return dense
+        out, i = [], 0
+        for a, b in zip(part, part[1:]):
+            piece = []
+            while i < len(dense) and dense[i].tick < b.tick:
+                piece.append(dense[i])
+                i += 1
+            if any(not self.geo.clearance(k.pose.pos, CLEARANCE) for k in piece[1:]):
+                pa, pb = _vec(a.pose.pos), _vec(b.pose.pos)
+                straight = [pa + (pb - pa) * (k.tick - a.tick) / (b.tick - a.tick) for k in piece]
+                piece = [Key(k.tick, replace(k.pose, x=float(p[0]), y=float(p[1]), z=float(p[2])))
+                         for k, p in zip(piece, straight)]
+            out += piece
+        return [*out, dense[-1]]
+
+    def _sees_player(self, cam: np.ndarray, feet: np.ndarray) -> bool:
+        return self.geo.visible(cam, feet + (0, 0, CHEST)) or self.geo.visible(cam, feet + (0, 0, HEAD))
+
+    def _track_camera(self, recipe: Recipe, target: np.ndarray, feet: np.ndarray, max_height: float, bearing: float,
+                      previous: np.ndarray | None) -> tuple[np.ndarray, float, float] | None:
+        """A clear spot above/behind the player: full height first, then lower; the current side first, then
+        swung around the player; spots the camera can reach from its previous position without crossing a
+        wall first. Returns (position, bearing, height) or None."""
+        for reachable in ((True, False) if previous is not None else (False,)):
+            for scale in (1.0, 0.7, 0.45):
+                height = max_height * scale
+                if height < 30:
+                    break
+                pitch = recipe.pitch if height >= recipe.min_height else recipe.low_pitch
+                back = height / math.tan(math.radians(pitch))
+                for offset in (0, 30, -30, 60, -60, 90, -90, 135, -135, 180):
+                    a = math.radians(bearing + offset)
+                    cam = target + (math.cos(a) * back, math.sin(a) * back, EYE - CHEST + height)
+                    if reachable and not self.geo.visible(previous, cam):
+                        continue
+                    if self._sees_player(cam, feet) and self.geo.clearance(cam, CLEARANCE):
+                        return cam, bearing + offset, height
+        return None
 
     def _orbit(self, recipe: Recipe, angle: str, kill: Kill) -> Shot | str:
         w0, w1 = recipe.window_seconds
