@@ -29,7 +29,8 @@ from pathlib import Path
 
 from . import __version__
 from .camera import Key, write_campath
-from .encode import CODECS, QUALITIES, Codec, EncodeError, count_frames, finish_clip, hlae_preset, timecode, video_size
+from .encode import (CODECS, QUALITIES, Codec, EncodeError, count_frames, finish_clip, hlae_output_path, hlae_preset,
+                     timecode, video_size)
 from .game import Game, LaunchOptions
 from .highlights import Highlight, demo_json, highlight_json
 from .maps import MapData
@@ -439,9 +440,10 @@ def session_commands(settings: CaptureSettings, codec: Codec, tickrate: int = 64
     """Sent once per CS2 session, before the demo starts (demo_ui_mode only applies to the next playdemo).
     One ffmpeg preset per recording frame rate (cs2hd_<fps>), as the forced keyframes depend on it."""
     voice = "-1" if settings.voice else "0"
-    presets = [f'mirv_streams settings add ffmpeg cs2hd_{fps} '
-               f'"{hlae_preset(codec, settings.quality, lead_keyframes(fps, tickrate))}"'
-               for fps in sorted({settings.fps, *fps_values})]
+    presets = [command for fps in sorted({settings.fps, *fps_values}) for command in (
+        f'mirv_streams settings add ffmpeg cs2hd_{fps} '
+        f'"{hlae_preset(codec, settings.quality, lead_keyframes(fps, tickrate))}"',
+        f'mirv_streams settings edit cs2hd_{fps} path "{hlae_output_path(codec)}"')]
     return [
         "sv_cheats 1", f"volume {settings.volume}", "snd_mute_losefocus 0", f"tv_listen_voice_indices {voice}",
         f"tv_listen_voice_indices_h {voice}", "spec_show_xray 0", "cl_teamid_overhead_mode 0", "demo_ui_mode 0",

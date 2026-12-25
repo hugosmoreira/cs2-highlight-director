@@ -57,8 +57,16 @@ CODECS = {
 
 
 def hlae_preset(codec: Codec, quality: str = "high", keyframes: tuple[int, int] | None = None) -> str:
-    """The argument of `mirv_streams settings add ffmpeg <name> "<...>"`."""
-    return f"{codec.video_args(quality, keyframes)} {{QUOTE}}{{AFX_STREAM_PATH}}\\\\video{codec.extension}{{QUOTE}}"
+    """The argument of `mirv_streams settings add ffmpeg <name> "<...>"`.
+
+    Needs HLAE 2.193.0 or newer: {AFX_OUTPUT_FILE} and the output path templates do not exist before."""
+    return f"{codec.video_args(quality, keyframes)} {{QUOTE}}{{AFX_OUTPUT_FILE}}{{QUOTE}}"
+
+
+def hlae_output_path(codec: Codec) -> str:
+    """The argument of `mirv_streams settings edit <name> path "<...>"`: the video goes into the take folder,
+    next to audio.wav and cam_main.cam."""
+    return f"{{RECORD_PATH}}\\{{TAKE}}{{TAKE_NUMBER}}\\video{codec.extension}"
 
 
 def timecode(tick: int, tickrate: int, fps: int) -> str:

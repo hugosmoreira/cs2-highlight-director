@@ -15,7 +15,7 @@ from cs2hd.capture import (SPEC_CHASE, CaptureError, CaptureSettings, Record, al
                            lead_keyframes, look_commands, pending, plan_takes, read_cam_times, session_commands,
                            start_frame)
 from cs2hd.shots import Failed, Shot
-from cs2hd.encode import CODECS, QUALITIES, count_frames, finish_clip, hlae_preset, timecode
+from cs2hd.encode import CODECS, QUALITIES, count_frames, finish_clip, hlae_output_path, hlae_preset, timecode
 from cs2hd.game import Game, GameError, marker_pattern
 from cs2hd.highlights import detect
 from cs2hd.hlae import launch_command
@@ -184,7 +184,9 @@ def test_presets():
     for name in ("h264", "h265"):
         for q in QUALITIES:
             assert "-bf 0" in CODECS[name].video_args(q)  # frame-exact cutting needs no B-frames
-    assert hlae_preset(CODECS["h264"]).endswith("{QUOTE}{AFX_STREAM_PATH}\\\\video.mp4{QUOTE}")
+    assert hlae_preset(CODECS["h264"]).endswith(" {QUOTE}{AFX_OUTPUT_FILE}{QUOTE}")
+    assert hlae_output_path(CODECS["h264"]) == "{RECORD_PATH}\\{TAKE}{TAKE_NUMBER}\\video.mp4"
+    assert hlae_output_path(CODECS["prores"]).endswith("\\video.mov")
     assert "-crf 16" in hlae_preset(CODECS["h264"]) and "-crf 24" in hlae_preset(CODECS["h264"], "small")
     for codec in CODECS.values():
         assert set(codec.qualities) == set(QUALITIES) and "{" not in codec.video_args("medium")
@@ -347,6 +349,8 @@ def test_session_registers_one_preset_per_frame_rate():
     commands = session_commands(CaptureSettings(), CODECS["h264"], 64, {60, 240})
     assert "mirv_streams record cam enabled 1" in commands
     presets = [c for c in commands if c.startswith("mirv_streams settings add ffmpeg")]
+    paths = [c for c in commands if c.startswith("mirv_streams settings edit cs2hd_")]
+    assert len(paths) == 2 and all(c.endswith('path "{RECORD_PATH}\\{TAKE}{TAKE_NUMBER}\\video.mp4"') for c in paths)
     assert sorted(c.split()[4] for c in presets) == ["cs2hd_240", "cs2hd_60"]
     assert "between(n,11,31)" in next(c for c in presets if "cs2hd_60 " in c)
     assert all(c.count('"') == 2 for c in presets)  # the preset is one quoted argument

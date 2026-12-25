@@ -6,7 +6,7 @@ Local, open-source tool that turns CS2 match demos (`.dem`) into highlight clips
 
 ## Quick start
 
-Requires Python 3.11+, [uv](https://docs.astral.sh/uv/), ffmpeg on PATH, and CS2 installed (radar images and map collision are read from your own install, never bundled). Recording in CS2 also needs [HLAE](https://github.com/advancedfx/advancedfx/releases); the free-camera angles also need [Source2Viewer-CLI](https://github.com/ValveResourceFormat/ValveResourceFormat/releases) (`cli-windows-x64.zip`), which reads each map's collision once per CS2 update so cameras never sit inside walls.
+Requires Python 3.11+, [uv](https://docs.astral.sh/uv/), ffmpeg on PATH, and CS2 installed (radar images and map collision are read from your own install, never bundled). Recording in CS2 also needs [HLAE](https://github.com/advancedfx/advancedfx/releases) 2.193.0 or newer (after a CS2 update you usually need the newest HLAE; `cs2hd render` says so when the installed one no longer fits); the free-camera angles also need [Source2Viewer-CLI](https://github.com/ValveResourceFormat/ValveResourceFormat/releases) (`cli-windows-x64.zip`), which reads each map's collision once per CS2 update so cameras never sit inside walls.
 
 > **VAC:** `cs2hd render` starts CS2 through HLAE with `-insecure` (VAC disabled). Never join an online server in a CS2 session started by this tool; close it and start CS2 normally from Steam to play.
 
