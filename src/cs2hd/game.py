@@ -20,9 +20,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .hlae import launch_command
-from .platform import kill_process, process_running
+from .platform import kill_process, process_running, window_titles
 
 CS2_IMAGE = "cs2.exe"
+HOOK_ERROR_TITLE = "Error - AfxHookSource2"  # the message box of a hook that does not fit this CS2 build
 
 
 class GameError(Exception):
@@ -167,21 +168,32 @@ class Game:
         if not self.console.connect(timeout):
             raise GameError(f"CS2 did not open its console port within {timeout:.0f} s "
                             f"(CS2 running: {process_running(CS2_IMAGE)}). See {self.log_path}")
-        self.echo_roundtrip()
+        try:
+            self.echo_roundtrip()
+        except GameError:
+            # Seen with HLAE 2.192.10 on CS2 build 2000955: the hook stops CS2 with a message box
+            # ("Error - AfxHookSource2", "Problem in ...addresses.cpp:175") and the console never answers.
+            if any(HOOK_ERROR_TITLE.lower() in title.lower() for title in window_titles(CS2_IMAGE)):
+                raise GameError(
+                    f"HLAE's hook failed inside CS2 (CS2 shows a window titled '{HOOK_ERROR_TITLE}'). CS2 has "
+                    f"probably updated since this HLAE version ({self.options.hlae.parent.name}) was released: "
+                    "install a newer HLAE.") from None
+            raise
         mark = self.console.mark()
         self.send("mirv_streams")
         if not self.console.wait_regex(r"mirv_streams record \[", 20, mark):
             raise GameError("HLAE is not hooked into CS2 (mirv_streams unknown). CS2 may have updated: "
                             "check for a newer HLAE release.")
 
-    def close(self) -> None:
+    def close(self, grace: int = 60) -> None:
+        """Quit CS2; if it has not gone after `grace` seconds, end the process this object started."""
         console = self.console
         if console is not None and not console.closed:
             try:
                 console.send("quit")
             except (GameError, OSError):
                 pass
-        for _ in range(60):
+        for _ in range(grace):
             if not process_running(CS2_IMAGE):
                 break
             time.sleep(1)
@@ -193,7 +205,11 @@ class Game:
             self._hlae.terminate()
 
     def __enter__(self) -> Game:
-        self.start()
+        try:
+            self.start()
+        except BaseException:
+            self.close(grace=5)  # never leave a half-started CS2 (running with -insecure) behind
+            raise
         return self
 
     def __exit__(self, *exc) -> None:

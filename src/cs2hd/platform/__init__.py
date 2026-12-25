@@ -32,6 +32,18 @@ def process_running(image: str) -> bool:
     return subprocess.run(["pgrep", "-x", image], capture_output=True, check=False).returncode == 0
 
 
+def window_titles(image: str) -> list[str]:
+    """Titles of the main windows of the processes with this executable name (Windows only; else empty)."""
+    import csv
+    import subprocess
+
+    if sys.platform != "win32":
+        return []
+    out = subprocess.run(["tasklist", "/V", "/FI", f"IMAGENAME eq {image}", "/FO", "CSV", "/NH"],
+                         capture_output=True, text=True, check=False).stdout
+    return [row[-1] for row in csv.reader(out.splitlines()) if len(row) > 1 and row[0].lower() == image.lower()]
+
+
 def kill_process(image: str) -> None:
     import subprocess
 

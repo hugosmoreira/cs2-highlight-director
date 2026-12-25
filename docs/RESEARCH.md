@@ -229,3 +229,48 @@ One CS2 session (build 2000939, HLAE 2.192.10), ten 1.5 s takes around the first
 Overhead paths before the fixes: 3% (Dust2) to 11% (Nuke) of path points were inside or touching geometry, because the path was smoothed after it was checked. After: no path segment crosses geometry; 0.1% (Dust2) and 0.6% (Nuke) of the sampled points pass within 6 units of something (a possible one- or two-frame graze, e.g. a lamp post), and about 1% have no line of sight to the player (mostly the instant before a cut). Known weak spots: a camera above the rooftops can see unrendered areas outside the map (black), which the collision mesh cannot detect; the wide shot of a play that spans a large area ends up so far away that the players are tiny.
 
 Still open (later phases): slow motion via high `record fps` + `demo_timescale` (Phase 3), recording speed at 1080p/1440p/4K (Phase 3), campath `t` time base (Phase 4), whether `mirv_input` keeps the audio listener at the spectated player (the free-cam audio matched the POV audio within 1 ms, suggesting yes - Phase 4), crosshair/viewmodel/name cvars (Phase 3), OBS fallback (only if needed), `.dem.info` format (Phase 5).
+
+## 13. Frame alignment between takes (2026-11-11)
+
+Found while adding per-kill clip windows: takes recorded in different CS2 sessions did not line up. All findings **CONFIRMED (local)** on the round-15 4K of the dust2 test demo, 1080p60, unless noted.
+
+**The problem.** Each take was cut at "the first recorded frame shows demo tick `start` + 1 frame". That was only true on average:
+
+- Clips from earlier sessions agreed with each other within 0.1 frame (audio cross-correlation against the killer POV), but every clip of one later session was 0.75-1.3 frames late, including one that started on exactly the same tick as its older version (pixel comparison: frame *m* of the new clip = frame *m + 1* of the old one).
+- In a two-session experiment, the same killer-POV window recorded the old way was 2 frames off a reference, and 3 frames off the Phase 3 recording. Making the pre-roll run at the recording's fixed frame step (`host_framerate` before the seek, seek tick chosen so `record start` falls between two frames) made 3 of 4 takes agree but not the fourth, and still did not match older recordings.
+
+**Why** (CONFIRMED source, [AfxHookSource2/RenderSystemDX11Hooks.cpp](https://github.com/advancedfx/advancedfx/blob/main/AfxHookSource2/RenderSystemDX11Hooks.cpp), `CAfxStreams::RecordStart`): HLAE switches to a fixed frame step (`host_framerate`) only when `record start` runs. Until then the demo plays in real time, and the command scheduled for a tick runs a few frames after that tick is reached. How much game time that is depends on CS2's frame rate in that session, so the first recorded frame lands a varying 1-3 frames late.
+
+**The fix.** HLAE's camera export (`mirv_streams record cam enabled 1`) writes one line per recorded frame into the take folder (`cam_main.cam`), starting with the frame's game time (`curTime`, the same time base as campaths; CONFIRMED source, [AfxHookSource2/main.cpp](https://github.com/advancedfx/advancedfx/blob/main/AfxHookSource2/main.cpp) and [shared/CamIO.cpp](https://github.com/advancedfx/advancedfx/blob/main/shared/CamIO.cpp)). cs2hd now:
+
+1. starts recording 16 ticks (15 frames at 60 fps) before the clip;
+2. reads the frame times, converts them to demo ticks with the session's game tick offset, and picks the frame closest to `start + 64 / fps`;
+3. cuts there with stream copy. H.264/H.265 takes get forced IDR frames (`-force_key_frames expr:between(n,a,b) -forced-idr 1`) over the frames where that cut can fall (lead - 4 to lead + 16), so no re-encoding is needed;
+4. stores `sync.skipped_frames` and `sync.error_frames` (how far the first frame is from the ideal time) in `highlight.json`.
+
+Results:
+
+| Check | Result |
+|---|---|
+| Camera export in CS2 | Works with screen recording; exactly one line per recorded video frame (8 takes + 20 clips), evenly spaced at 64/fps ticks. |
+| Where the clip starts | Recorded frame 13-15 depending on the session and method: the 1-3 frame variation, now measured instead of assumed. |
+| Frame times vs pictures | For 8 takes from 2 sessions (both pre-roll methods), the sub-frame offset estimated from the pixels against a reference matched the one predicted from the frame times within 0.1 frame. |
+| Remaining error | At most 0.5 frame per clip (8 ms at 60 fps); the measured values were -0.39 to +0.23 frame. Two clips can differ by up to one frame in the worst case. |
+| Fixed-step pre-roll | Gave no smaller errors than the real-time pre-roll; dropped. |
+
+Clips recorded before this fix are re-recorded on the next run (their `highlight.json` entry has no `sync`).
+
+**Game clock precision.** The exported frame times are 32-bit floats. About 26 minutes into a match one step is 0.12 ms, which at 240 fps (orbits, 4.2 ms per frame) made neighbouring frames look 0.273 instead of 0.267 ticks apart and failed a per-frame spacing check. The frame times are now fitted with a straight line (slope must be within 1% of 64/fps, no frame more than a quarter frame off the line), which still catches a dropped or doubled frame.
+
+**Power loss (found 2026-12-24).** The session of 2026-11-11 ended with the PC going down mid-recording. `highlight.json` of the highlight being recorded was left as 64,128 zero bytes: it was written to a temporary file and renamed, but never flushed to disk. Now flushed (`fsync`) before the rename, with the previous version kept as `highlight.json.bak`; see [output.md](output.md).
+
+## 14. CS2 update broke the installed HLAE (2026-12-24)
+
+- **CONFIRMED (local):** HLAE 2.192.10 does not work with CS2 build 2000955 (it worked up to 2000943, 2026-11-11). CS2 starts, shows a message box titled `Error - AfxHookSource2` with `Problem in C:\_dev\advancedfx\AfxHookSource2\addresses.cpp:175`, and its console accepts a connection but never answers. cs2hd now reports this as an HLAE/CS2 mismatch and closes the CS2 it started (before, the failed start left CS2 running with `-insecure`).
+- **CONFIRMED (source, [release notes](https://github.com/advancedfx/advancedfx/releases)):** 2.193.1 and 2.193.2 were "adjusted to CS2 update" (1.42.0.0, 1.42.0.1); the latest is 2.194.0 (2026-12-22). Not installed or tested yet.
+- **To do when upgrading (UNVERIFIED until tested):**
+  - 2.193.0 is a breaking change for `mirv_streams settings add ffmpeg`: `\\` is no longer turned into `\` (use a single `\`), literal braces must be doubled, `{AFX_STREAM_PATH}` is now the folder of the output file and `{AFX_OUTPUT_FILE}` exists. The preset in `encode.hlae_preset` has to change with the HLAE version.
+  - 2.193.0 added output path templates (`record cam path`, `record take`, ...): check that the camera export is still `take*/cam_main.cam`.
+  - 2.194.0 adds `mirv_fix demoClock` (on by default), which "normalizes" the demo clock when a recording starts. Section 13's cut relies on the game time in the camera export and the game tick offset read at the seek: re-check both against pictures.
+
+Still not re-verified in the game because of this: orbits (240 fps) cut by frame times - one orbit was recorded with the final code on 2026-11-11 but its record was lost in the power cut.

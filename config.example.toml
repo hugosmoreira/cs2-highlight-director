@@ -22,7 +22,9 @@ demo_dirs = []
 width = 1920                 # the game window cannot be bigger than your primary monitor
 height = 1080
 fps = 60                     # 30, 60, 120 or 240 (high fps = smooth slow motion in the editor)
-codec = "h264"               # h264, h265, prores (ProRes 422 HQ) or dnxhr (DNxHR HQ)
+codec = "h264"               # h264, h265, prores (ProRes 422) or dnxhr (DNxHR)
+quality = "high"             # high, medium or small: H.264 CRF 16/20/24, H.265 CRF 18/22/26,
+                             # ProRes 422 HQ/422/LT, DNxHR HQ/SQ/LB
 hud = "killfeed"             # none, killfeed or full
 viewmodel = true             # weapon in first person views
 crosshair = false
@@ -31,6 +33,10 @@ crosshair = false
 angles = ["killer_pov", "victim_pov", "chase", "victim_closeup", "reverse", "overhead", "wide", "orbit", "tactical_2d"]
 volume = 1.0                 # the recorded audio follows the in-game volume, so keep 1.0 for full level
 voice = false                # players' voice chat in the audio
+# Per-kill clips (victim_pov, victim_closeup, reverse) cover only a window around their kill, on the same
+# timeline as the full-length angles. "full" records them over the whole highlight instead.
+kill_clips = "window"        # window or full
+kill_window = [-3.0, 1.5]    # seconds before and after the kill
 
 [highlights]
 pre_seconds = 3.0            # clip padding before the first kill

@@ -22,10 +22,13 @@ uv run cs2hd render 1 --dry-run        # what would be recorded for your 3 best 
 uv run cs2hd render 1                  # record them: output/<demo>/<id>/<id>_<angle>.mp4 + highlight.json
 uv run cs2hd render 1 --rank 2 5 --fps 120 --codec prores --hud none
 uv run cs2hd render 1 --angles killer_pov,overhead,orbit   # only some angles
+uv run cs2hd render 1 --quality small --kill-clips full     # smaller files; per-kill clips over the whole highlight
 uv run cs2hd shots 1 --rank 1          # where the free cameras would go, as a map preview (no game)
 ```
 
 Angles: `killer_pov`, `victim_pov` (one per victim), `chase`, `tactical_2d`, plus free cameras from [recipes](docs/recipes.md): `victim_closeup`, `reverse`, `orbit` (one per kill), `overhead`, `wide`.
+
+Per-kill clips (victim POV, close-up, reverse) cover 3 s before to 1.5 s after their kill, not the whole highlight; their timecode puts them in the right place next to the full-length angles.
 
 `render` resumes: rerun it after an interruption and finished clips are skipped. Recording settings live in `[capture]` in `config.toml`.
 

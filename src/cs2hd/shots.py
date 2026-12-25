@@ -137,6 +137,7 @@ class Shot:
     info: dict = field(default_factory=dict)
     instead_of: str | None = None  # the angle that was asked for, when this is its fallback
     linear: bool = False  # keys are dense: play them back with linear interpolation
+    kill_index: int | None = None  # per-kill shots: N of _k<N>, counted over all the highlight's kills
 
 
 @dataclass
@@ -182,9 +183,19 @@ class Placer:
 
     def shots(self, recipe_name: str) -> list[Shot | Failed]:
         recipe = self.recipes[recipe_name]
-        if recipe.per_kill:
-            return [self._with_fallback(recipe, kill, i) for i, kill in enumerate(self.kills, start=1)]
-        return [self._with_fallback(recipe, None, 0)]
+        if not recipe.per_kill:
+            return [self._with_fallback(recipe, None, 0)]
+        out: list[Shot | Failed] = []
+        # Numbered like the victim POVs: over all kills, also the ones the demo has no positions for.
+        for i, hk in enumerate(self.h.kills, start=1):
+            if hk.kill not in self.kills:
+                out.append(Failed(f"{recipe.name}_k{i}", ["the demo has no positions for this kill"]))
+                continue
+            shot = self._with_fallback(recipe, hk.kill, i)
+            if isinstance(shot, Shot):
+                shot.kill_index = i
+            out.append(shot)
+        return out
 
     def _with_fallback(self, recipe: Recipe, kill: Kill | None, index: int) -> Shot | Failed:
         """A fallback shot is named after the recipe that made it (instead_of says what it replaces)."""

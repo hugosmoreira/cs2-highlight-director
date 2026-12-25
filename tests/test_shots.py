@@ -1,5 +1,6 @@
 """Camera math, campath files, the collision raycaster and recipe placement on synthetic geometry."""
 
+import dataclasses
 import math
 import re
 
@@ -164,3 +165,14 @@ def test_fallback_and_failure_are_explained():
                       bearing=(0, 10), need_visible=("victim",))
     failed = Placer(h, timeline, geo, {**base, "nowhere": dead_end}).shots("nowhere")[0]
     assert isinstance(failed, Failed) and "no usable spot" in failed.reasons[0]
+
+
+def test_per_kill_shots_are_numbered_over_all_kills():
+    geo = room()
+    h, timeline = _scene()
+    blind = Kill(tick=h.start_tick + 10, round=1, victim="c2", victim_name="c2", victim_team=CT, attacker="t1",
+                 attacker_name="t1", attacker_team=T, weapon="ak47")  # no positions in the demo
+    h = dataclasses.replace(h, kills=[dataclasses.replace(h.kills[0], kill=blind), *h.kills])
+    first, second = Placer(h, timeline, geo, load_recipes()).shots("victim_closeup")
+    assert isinstance(first, Failed) and first.angle == "victim_closeup_k1" and "no positions" in first.reasons[0]
+    assert isinstance(second, Shot) and second.angle == "victim_closeup_k2" and second.kill_index == 2

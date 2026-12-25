@@ -13,9 +13,9 @@ from pathlib import Path
 import dataclasses
 
 from . import __version__
-from .capture import ANGLES, FPS_CHOICES, HUD_MODES, CaptureError, Tools, capture, pending, plan_takes
+from .capture import ANGLES, FPS_CHOICES, HUD_MODES, KILL_CLIPS, CaptureError, Tools, capture, pending, plan_takes
 from .config import Config, ConfigError, load_config
-from .encode import CODECS, EncodeError
+from .encode import CODECS, QUALITIES, EncodeError
 from .game import GameError, LaunchOptions
 from .geometry import GeometryError, load_geometry
 from .highlights import Highlight, detect, summary, to_json
@@ -230,7 +230,7 @@ def cmd_render(args: argparse.Namespace, config: Config) -> int:
         raise CliError("no highlights to render (lower --min-score or pick --rank/--id)")
 
     overrides = {k: v for k, v in {
-        "fps": args.fps, "codec": args.codec, "hud": args.hud, "viewmodel": args.viewmodel,
+        "fps": args.fps, "codec": args.codec, "quality": args.quality, "kill_clips": args.kill_clips, "hud": args.hud, "viewmodel": args.viewmodel,
         "crosshair": args.crosshair, "angles": tuple(args.angles.split(",")) if args.angles else None,
         "width": args.size[0] if args.size else None, "height": args.size[1] if args.size else None,
     }.items() if v is not None}
@@ -245,8 +245,8 @@ def cmd_render(args: argparse.Namespace, config: Config) -> int:
     slots = player_slots(demo, [h.start_tick for _, h in chosen])
     shots = _place_shots(match, demo, [h for _, h in chosen], [a for a in settings.angles if a in recipes], recipes,
                          config)
-    takes = plan_takes(chosen, slots, settings, out_root, shots=shots)
-    todo = [t for t in (takes if args.force else pending(match, takes, settings, out_root)) if not t.skip_reason]
+    takes = plan_takes(chosen, slots, settings, out_root, shots=shots, tickrate=match.tickrate)
+    todo = [t for t in (takes if args.force else pending(match, takes, settings, out_root, print)) if not t.skip_reason]
     in_game_seconds = sum((t.end_tick - t.start_tick) / match.tickrate * t.slow_motion for t in todo if t.in_game)
     print(f"{match.map_name}: {len(chosen)} highlight(s), {len(takes)} clip(s), {len(todo)} to make "
           f"({in_game_seconds:.0f} s of in-game recording) -> {out_root}")
@@ -419,6 +419,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--fps", type=int, choices=FPS_CHOICES)
     p.add_argument("--size", type=_size, help="WIDTHxHEIGHT (default from config, 1920x1080)")
     p.add_argument("--codec", choices=list(CODECS))
+    p.add_argument("--quality", choices=QUALITIES, help="high (default), medium or small files")
+    p.add_argument("--kill-clips", choices=KILL_CLIPS,
+                   help="per-kill angles: a window around the kill (default) or the whole highlight")
     p.add_argument("--out", type=Path, help="output folder (default output/<demo>)")
     p.add_argument("--force", action="store_true", help="redo clips that are already done")
     p.add_argument("--keep-raw", action="store_true", help="keep HLAE's raw takes in <out>/.work")
